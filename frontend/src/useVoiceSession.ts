@@ -1,0 +1,230 @@
+// useVoiceSession — encapsulates the LiveKit room lifecycle for the widget.
+//
+// Milestone 1 responsibilities:
+//   - request a token from the backend and connect to the room
+//   - request mic permission and publish the microphone
+//   - subscribe to and play the agent's audio track
+//   - surface UI state (idle/connecting/listening/error/ended) + who's speaking
+//   - clean disconnect + backend session teardown
+//
+// STT transcript display and barge-in visuals build on this in later milestones.
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  MediaDeviceFailure,
+  RemoteParticipant,
+  RemoteTrack,
+  RemoteTrackPublication,
+  Room,
+  RoomEvent,
+  Track,
+  type Participant,
+} from "livekit-client";
+
+import { createSession, endSession } from "./api";
+import type { Speaker, WidgetState } from "./types";
+
+interface VoiceSession {
+  state: WidgetState;
+  speaker: Speaker;
+  errorMessage: string | null;
+  micMuted: boolean;
+  needsAudioUnlock: boolean;
+  start: (customerName?: string) => Promise<void>;
+  hangUp: () => Promise<void>;
+  toggleMic: () => void;
+  unlockAudio: () => void;
+  reset: () => void;
+}
+
+export function useVoiceSession(): VoiceSession {
+  const [state, setState] = useState<WidgetState>("idle");
+  const [speaker, setSpeaker] = useState<Speaker>("none");
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [micMuted, setMicMuted] = useState(false);
+  const [needsAudioUnlock, setNeedsAudioUnlock] = useState(false);
+
+  const roomRef = useRef<Room | null>(null);
+  const sessionIdRef = useRef<string | null>(null);
+  const localIdentityRef = useRef<string | null>(null);
+  // Container that holds <audio> elements for remote (agent) tracks.
+  const audioContainerRef = useRef<HTMLDivElement | null>(null);
+
+  // Create the hidden audio sink once.
+  useEffect(() => {
+    const el = document.createElement("div");
+    el.style.display = "none";
+    el.setAttribute("data-voicedesk-audio-sink", "");
+    document.body.appendChild(el);
+    audioContainerRef.current = el;
+    return () => {
+      el.remove();
+    };
+  }, []);
+
+  const fail = useCallback((message: string) => {
+    setErrorMessage(message);
+    setState("error");
+  }, []);
+
+  const cleanupRoom = useCallback(async () => {
+    const room = roomRef.current;
+    roomRef.current = null;
+    if (room) {
+      room.removeAllListeners();
+      await room.disconnect();
+    }
+    if (audioContainerRef.current) {
+      audioContainerRef.current.innerHTML = "";
+    }
+  }, []);
+
+  const attachRemoteAudio = useCallback((track: RemoteTrack) => {
+    if (track.kind !== Track.Kind.Audio) return;
+    const element = track.attach();
+    element.autoplay = true;
+    audioContainerRef.current?.appendChild(element);
+  }, []);
+
+  const start = useCallback(
+    async (customerName?: string) => {
+      setErrorMessage(null);
+      setSpeaker("none");
+      setMicMuted(false);
+      setNeedsAudioUnlock(false);
+      setState("connecting");
+
+      let session;
+      try {
+        session = await createSession(customerName);
+      } catch (err) {
+        fail(err instanceof Error ? err.message : "Could not start the session.");
+        return;
+      }
+
+      sessionIdRef.current = session.session_id;
+      localIdentityRef.current = session.participant_identity;
+
+      const room = new Room({ adaptiveStream: true, dynacast: true });
+      roomRef.current = room;
+
+      room
+        .on(RoomEvent.TrackSubscribed, (track: RemoteTrack) => {
+          attachRemoteAudio(track);
+        })
+        .on(
+          RoomEvent.TrackUnsubscribed,
+          (track: RemoteTrack, _pub: RemoteTrackPublication, _p: RemoteParticipant) => {
+            track.detach().forEach((el) => el.remove());
+          },
+        )
+        .on(RoomEvent.ActiveSpeakersChanged, (speakers: Participant[]) => {
+          if (speakers.length === 0) {
+            setSpeaker("none");
+            return;
+          }
+          const localId = localIdentityRef.current;
+          const localIsSpeaking = speakers.some((s) => s.identity === localId);
+          // If both are speaking (barge-in), prioritize showing the user's turn.
+          setSpeaker(localIsSpeaking ? "user" : "agent");
+        })
+        .on(RoomEvent.AudioPlaybackStatusChanged, () => {
+          setNeedsAudioUnlock(!room.canPlaybackAudio);
+        })
+        .on(RoomEvent.Disconnected, () => {
+          // Only treat as "ended" if we weren't already in an error state.
+          setState((prev) => (prev === "error" ? prev : "ended"));
+          setSpeaker("none");
+        });
+
+      try {
+        await room.connect(session.livekit_url, session.token);
+      } catch (err) {
+        await cleanupRoom();
+        fail(
+          err instanceof Error
+            ? `Could not connect to the voice service: ${err.message}`
+            : "Could not connect to the voice service.",
+        );
+        return;
+      }
+
+      // Request mic permission and publish. This may prompt the browser.
+      try {
+        await room.localParticipant.setMicrophoneEnabled(true);
+      } catch (err) {
+        const failure = MediaDeviceFailure.getFailure(err);
+        await cleanupRoom();
+        if (failure === MediaDeviceFailure.PermissionDenied) {
+          fail("Microphone access was blocked. Please allow the mic and try again.");
+        } else if (failure === MediaDeviceFailure.NotFound) {
+          fail("No microphone was found. Please connect one and try again.");
+        } else if (failure === MediaDeviceFailure.DeviceInUse) {
+          fail("Your microphone is in use by another app. Close it and try again.");
+        } else {
+          fail("Could not access your microphone. Please check permissions.");
+        }
+        return;
+      }
+
+      setNeedsAudioUnlock(!room.canPlaybackAudio);
+      setState("listening");
+    },
+    [attachRemoteAudio, cleanupRoom, fail],
+  );
+
+  const hangUp = useCallback(async () => {
+    const sessionId = sessionIdRef.current;
+    await cleanupRoom();
+    if (sessionId) {
+      await endSession(sessionId);
+      sessionIdRef.current = null;
+    }
+    setSpeaker("none");
+    setState("ended");
+  }, [cleanupRoom]);
+
+  const toggleMic = useCallback(() => {
+    const room = roomRef.current;
+    if (!room) return;
+    const next = !micMuted;
+    void room.localParticipant.setMicrophoneEnabled(!next);
+    setMicMuted(next);
+  }, [micMuted]);
+
+  const unlockAudio = useCallback(() => {
+    const room = roomRef.current;
+    if (!room) return;
+    void room.startAudio().then(() => setNeedsAudioUnlock(!room.canPlaybackAudio));
+  }, []);
+
+  const reset = useCallback(() => {
+    setErrorMessage(null);
+    setSpeaker("none");
+    setMicMuted(false);
+    setNeedsAudioUnlock(false);
+    setState("idle");
+  }, []);
+
+  // Tear down on unmount so we don't leave a dangling room connection.
+  useEffect(() => {
+    return () => {
+      const sessionId = sessionIdRef.current;
+      void cleanupRoom();
+      if (sessionId) void endSession(sessionId);
+    };
+  }, [cleanupRoom]);
+
+  return {
+    state,
+    speaker,
+    errorMessage,
+    micMuted,
+    needsAudioUnlock,
+    start,
+    hangUp,
+    toggleMic,
+    unlockAudio,
+    reset,
+  };
+}

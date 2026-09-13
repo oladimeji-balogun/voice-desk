@@ -1,1 +1,138 @@
-# voice-desk
+# VoiceDesk — Real-Time Voice Support Agent
+
+Production-grade, real-time voice AI customer support agent for e-commerce order
+support. Customers speak to a browser widget about order status, returns, and
+product questions and get spoken, context-grounded answers in real time, powered
+by [LiveKit](https://livekit.io) for audio transport and turn-taking.
+
+See [`voicedesk-spec.md`](./voicedesk-spec.md) for the full technical spec.
+
+> **Status: Milestone 1 — LiveKit fundamentals.**
+> Token issuance, a browser widget that joins a room and streams mic audio, and
+> an agent worker that joins the room and plays a greeting tone back. This proves
+> two-way audio end to end. STT, TTS, VAD/turn-taking, and the reasoning layer
+> arrive in later milestones (see the spec's Development Milestones).
+
+## Architecture (this milestone)
+
+```
+Browser Widget  ──HTTP──►  FastAPI backend  ──dispatch──►  LiveKit server
+ (React + Vite)             (token issuance)                     ▲
+      │                                                          │
+      └──────────────── WebRTC (join room) ─────────────────────┤
+                                                                 │
+                        Agent worker (livekit-agents)  ──join────┘
+                        plays greeting tone into the room
+```
+
+## Project layout
+
+| Path        | What it is                                                        |
+| ----------- | ----------------------------------------------------------------- |
+| `backend/`  | FastAPI service — LiveKit token issuance, session lifecycle        |
+| `agent/`    | LiveKit Agents worker — joins rooms, plays greeting (AI logic TBD) |
+| `frontend/` | React + Vite embeddable voice widget                              |
+| `.env.example` | Shared environment template (copy to `.env`)                   |
+
+## Prerequisites
+
+- **Python** ≥ 3.11 and [`uv`](https://docs.astral.sh/uv/)
+- **Node.js** ≥ 18 and npm
+- A **LiveKit** project — [LiveKit Cloud](https://cloud.livekit.io) (free tier is
+  fine) or a self-hosted server. You need `LIVEKIT_URL`, `LIVEKIT_API_KEY`, and
+  `LIVEKIT_API_SECRET`.
+
+> Deepgram / OpenAI / Cartesia keys are listed in `.env.example` for later
+> milestones. They are **not** required for Milestone 1.
+
+## Setup
+
+1. **Environment**
+
+   ```bash
+   cp .env.example .env
+   # edit .env and fill in LIVEKIT_URL / LIVEKIT_API_KEY / LIVEKIT_API_SECRET
+   ```
+
+2. **Backend**
+
+   ```bash
+   cd backend
+   uv sync --extra dev
+   ```
+
+3. **Agent worker**
+
+   ```bash
+   cd agent
+   uv sync
+   ```
+
+4. **Frontend**
+
+   ```bash
+   cd frontend
+   npm install
+   ```
+
+## Running (three terminals)
+
+```bash
+# 1) Backend  (http://localhost:8000)
+cd backend && uv run uvicorn app.main:app --reload --port 8000
+
+# 2) Agent worker  (registers with LiveKit, waits for dispatches)
+cd agent && uv run python -m voicedesk_agent.worker start
+
+# 3) Widget  (http://localhost:5173)
+cd frontend && npm run dev
+```
+
+Open http://localhost:5173, click **Start call**, and allow microphone access.
+The agent joins the room and plays a short two-note chime — that's the
+agent→browser audio path confirmed. Your mic audio flows to the agent (visible in
+the worker logs as a subscribed audio track).
+
+## Verifying without a browser
+
+```bash
+# backend health (no LiveKit creds needed)
+curl -s localhost:8000/api/health
+# -> {"status":"ok","livekit_configured":true|false}
+
+# create a session (needs LiveKit creds in .env)
+curl -s -X POST localhost:8000/api/voice/session \
+  -H 'content-type: application/json' -d '{"customer_name":"Ada"}'
+# -> { session_id, room_name, participant_identity, token, livekit_url, expires_at }
+```
+
+Interactive API docs: http://localhost:8000/docs
+
+## Configuration reference
+
+All configuration lives in the repo-root `.env` (see `.env.example`). Milestone 1
+uses:
+
+| Variable                | Purpose                                          | Required (M1) |
+| ----------------------- | ------------------------------------------------ | ------------- |
+| `LIVEKIT_URL`           | LiveKit server ws/wss URL                        | yes           |
+| `LIVEKIT_API_KEY`       | LiveKit API key                                  | yes           |
+| `LIVEKIT_API_SECRET`    | LiveKit API secret                               | yes           |
+| `TOKEN_TTL_SECONDS`     | Access-token lifetime (default 600)              | no            |
+| `AGENT_NAME`            | Agent worker name for explicit dispatch          | no            |
+| `BACKEND_CORS_ORIGINS`  | Comma-separated allowed widget origins           | no            |
+| `VITE_BACKEND_URL`      | Backend URL the widget calls                     | no            |
+
+`AGENT_NAME` must match between backend and agent (default `voicedesk-agent`) so
+explicit dispatch targets the right worker.
+
+## Roadmap
+
+Milestone 1 is complete. Next up (per the spec):
+
+2. STT pipeline (Deepgram streaming)
+3. TTS pipeline (Cartesia streaming)
+4. VAD & turn-taking + barge-in
+5. Reasoning layer (LangGraph tool-calling + RAG over policy docs)
+6. End-to-end grounded conversation loop
+7. Production hardening (auth, rate limiting, observability, Postgres, Docker Compose)
