@@ -30,8 +30,9 @@ async def create_session(
 ) -> CreateSessionResponse:
     """Create a voice session and return a LiveKit token scoped to a fresh room.
 
-    Also best-effort dispatches the agent worker into the room. Agent dispatch
-    failures are non-fatal during early milestones (the worker may not be running).
+    Rate-limited per IP (RATE_LIMIT_SESSION, default 10/minute).
+    OPTIONS preflight requests are handled by the CORS middleware before this
+    handler is reached, so the limiter only fires on real POST calls.
     """
     body = body or CreateSessionRequest()
     session = store.create(customer_name=body.customer_name)

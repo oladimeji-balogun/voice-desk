@@ -1,13 +1,18 @@
-"""Shared slowapi rate-limiter instance.
-
-A single module-level limiter is mounted on the FastAPI app and injected into
-routes that need it.  The limit string comes from ``RATE_LIMIT_SESSION`` in
-config (default ``"10/minute"``).  Set it to ``""`` to disable.
-"""
+"""Shared slowapi rate-limiter instance."""
 
 from __future__ import annotations
 
 from slowapi import Limiter
 from slowapi.util import get_remote_address
+from starlette.requests import Request
 
-limiter = Limiter(key_func=get_remote_address)
+
+def _key_func(request: Request) -> str:
+    # Don't rate-limit CORS preflight requests — they come before the actual
+    # POST and would consume quota (or return 400) for no-op requests.
+    if request.method == "OPTIONS":
+        return "exempt-preflight"
+    return get_remote_address(request)
+
+
+limiter = Limiter(key_func=_key_func)
