@@ -1,7 +1,7 @@
 # VoiceDesk — Demo Data & Agent Capabilities
 
 This file documents the seeded mock dataset and what you can ask the agent.
-Re-seed anytime with: `docker compose exec backend uv run python -m app.db.seed`
+Re-seed anytime with: `docker compose exec backend python -m app.db.seed`
 
 ---
 
@@ -50,7 +50,7 @@ have an estimated delivery of "in 2 days" and "in 4 days" respectively.
 > **Note:** Policy documents need to be embedded with OpenAI before the agent
 > can answer policy questions. Run:
 > ```bash
-> docker compose exec backend uv run python -m app.rag embed
+> docker compose exec backend python -m app.rag embed
 > ```
 
 ---

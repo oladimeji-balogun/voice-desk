@@ -119,7 +119,7 @@ Run the backend, agent worker, and Postgres in containers with one command:
 ```bash
 cp .env.example .env          # fill in all API keys
 docker compose up -d          # starts postgres + backend + agent
-docker compose exec backend uv run python -m app.db.seed   # seed data once
+docker compose exec backend python -m app.db.seed   # seed data once
 ```
 
 Then start the widget locally as before:
