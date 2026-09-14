@@ -7,10 +7,11 @@ by [LiveKit](https://livekit.io) for audio transport and turn-taking.
 
 See [`voicedesk-spec.md`](./voicedesk-spec.md) for the full technical spec.
 
-> **Status: Milestone 1 — LiveKit fundamentals.**
-> Token issuance, a browser widget that joins a room and streams mic audio, and
-> an agent worker that joins the room and plays a greeting tone back. This proves
-> two-way audio end to end. STT, TTS, VAD/turn-taking, and the reasoning layer
+> **Status: Milestone 2 — STT pipeline.**
+> On top of the Milestone 1 foundation (token issuance, room join, two-way
+> audio), the agent now runs Deepgram streaming speech-to-text. Live interim and
+> final transcripts are logged by the worker and shown in the widget's live
+> transcript panel. TTS, VAD/turn-taking refinements, and the reasoning layer
 > arrive in later milestones (see the spec's Development Milestones).
 
 ## Architecture (this milestone)
@@ -18,21 +19,22 @@ See [`voicedesk-spec.md`](./voicedesk-spec.md) for the full technical spec.
 ```
 Browser Widget  ──HTTP──►  FastAPI backend  ──dispatch──►  LiveKit server
  (React + Vite)             (token issuance)                     ▲
-      │                                                          │
-      └──────────────── WebRTC (join room) ─────────────────────┤
-                                                                 │
-                        Agent worker (livekit-agents)  ──join────┘
-                        plays greeting tone into the room
+      │  ▲                                                        │
+      │  └── transcripts (lk.transcription text stream) ──────┐  │
+      └──────────────── WebRTC (mic audio) ───────────────────┼──┤
+                                                              │  │
+                        Agent worker (livekit-agents)  ──join─┘──┘
+                        AgentSession: Deepgram STT + Silero VAD
 ```
 
 ## Project layout
 
-| Path        | What it is                                                        |
-| ----------- | ----------------------------------------------------------------- |
-| `backend/`  | FastAPI service — LiveKit token issuance, session lifecycle        |
-| `agent/`    | LiveKit Agents worker — joins rooms, plays greeting (AI logic TBD) |
-| `frontend/` | React + Vite embeddable voice widget                              |
-| `.env.example` | Shared environment template (copy to `.env`)                   |
+| Path        | What it is                                                          |
+| ----------- | ------------------------------------------------------------------- |
+| `backend/`  | FastAPI service — LiveKit token issuance, session lifecycle          |
+| `agent/`    | LiveKit Agents worker — Deepgram STT pipeline, transcript forwarding |
+| `frontend/` | React + Vite embeddable voice widget with live transcript panel     |
+| `.env.example` | Shared environment template (copy to `.env`)                     |
 
 ## Prerequisites
 
@@ -41,9 +43,11 @@ Browser Widget  ──HTTP──►  FastAPI backend  ──dispatch──►  L
 - A **LiveKit** project — [LiveKit Cloud](https://cloud.livekit.io) (free tier is
   fine) or a self-hosted server. You need `LIVEKIT_URL`, `LIVEKIT_API_KEY`, and
   `LIVEKIT_API_SECRET`.
+- A **Deepgram** API key (`DEEPGRAM_API_KEY`) for speech-to-text —
+  [deepgram.com](https://deepgram.com).
 
-> Deepgram / OpenAI / Cartesia keys are listed in `.env.example` for later
-> milestones. They are **not** required for Milestone 1.
+> OpenAI / Cartesia keys are listed in `.env.example` for later milestones (LLM
+> reasoning and TTS). They are **not** required for Milestone 2.
 
 ## Setup
 
@@ -110,14 +114,17 @@ Interactive API docs: http://localhost:8000/docs
 
 ## Configuration reference
 
-All configuration lives in the repo-root `.env` (see `.env.example`). Milestone 1
-uses:
+All configuration lives in the repo-root `.env` (see `.env.example`). Through
+Milestone 2:
 
-| Variable                | Purpose                                          | Required (M1) |
+| Variable                | Purpose                                          | Required (M2) |
 | ----------------------- | ------------------------------------------------ | ------------- |
 | `LIVEKIT_URL`           | LiveKit server ws/wss URL                        | yes           |
 | `LIVEKIT_API_KEY`       | LiveKit API key                                  | yes           |
 | `LIVEKIT_API_SECRET`    | LiveKit API secret                               | yes           |
+| `DEEPGRAM_API_KEY`      | Deepgram streaming STT key                       | yes           |
+| `STT_MODEL`             | Deepgram model (default `nova-3`)                | no            |
+| `STT_LANGUAGE`          | STT language (default `en-US`)                   | no            |
 | `TOKEN_TTL_SECONDS`     | Access-token lifetime (default 600)              | no            |
 | `AGENT_NAME`            | Agent worker name for explicit dispatch          | no            |
 | `BACKEND_CORS_ORIGINS`  | Comma-separated allowed widget origins           | no            |
@@ -128,11 +135,12 @@ explicit dispatch targets the right worker.
 
 ## Roadmap
 
-Milestone 1 is complete. Next up (per the spec):
+Milestones 1–2 are complete. Next up (per the spec):
 
-2. STT pipeline (Deepgram streaming)
-3. TTS pipeline (Cartesia streaming)
-4. VAD & turn-taking + barge-in
-5. Reasoning layer (LangGraph tool-calling + RAG over policy docs)
-6. End-to-end grounded conversation loop
-7. Production hardening (auth, rate limiting, observability, Postgres, Docker Compose)
+- [x] 1. LiveKit fundamentals (token issuance, room join, two-way audio)
+- [x] 2. STT pipeline (Deepgram streaming) + live transcript in the widget
+- [ ] 3. TTS pipeline (Cartesia streaming)
+- [ ] 4. VAD & turn-taking + barge-in
+- [ ] 5. Reasoning layer (LangGraph tool-calling + RAG over policy docs)
+- [ ] 6. End-to-end grounded conversation loop
+- [ ] 7. Production hardening (auth, rate limiting, observability, Postgres, Docker Compose)

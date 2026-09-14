@@ -1,13 +1,14 @@
 // useVoiceSession — encapsulates the LiveKit room lifecycle for the widget.
 //
-// Milestone 1 responsibilities:
+// Responsibilities:
 //   - request a token from the backend and connect to the room
 //   - request mic permission and publish the microphone
 //   - subscribe to and play the agent's audio track
+//   - receive live transcripts over the lk.transcription text stream (M2)
 //   - surface UI state (idle/connecting/listening/error/ended) + who's speaking
 //   - clean disconnect + backend session teardown
 //
-// STT transcript display and barge-in visuals build on this in later milestones.
+// Barge-in visuals and agent responses build on this in later milestones.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -22,11 +23,17 @@ import {
 } from "livekit-client";
 
 import { createSession, endSession } from "./api";
-import type { Speaker, WidgetState } from "./types";
+import type { Speaker, TranscriptSegment, WidgetState } from "./types";
+
+// LiveKit transcription text-stream topic and segment attribute keys.
+const TRANSCRIPTION_TOPIC = "lk.transcription";
+const ATTR_SEGMENT_ID = "lk.segment_id";
+const ATTR_FINAL = "lk.transcription_final";
 
 interface VoiceSession {
   state: WidgetState;
   speaker: Speaker;
+  transcripts: TranscriptSegment[];
   errorMessage: string | null;
   micMuted: boolean;
   needsAudioUnlock: boolean;
@@ -40,6 +47,7 @@ interface VoiceSession {
 export function useVoiceSession(): VoiceSession {
   const [state, setState] = useState<WidgetState>("idle");
   const [speaker, setSpeaker] = useState<Speaker>("none");
+  const [transcripts, setTranscripts] = useState<TranscriptSegment[]>([]);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [micMuted, setMicMuted] = useState(false);
   const [needsAudioUnlock, setNeedsAudioUnlock] = useState(false);
@@ -86,10 +94,51 @@ export function useVoiceSession(): VoiceSession {
     audioContainerRef.current?.appendChild(element);
   }, []);
 
+  // Insert or replace a transcript segment by id (interim updates replace).
+  const upsertTranscript = useCallback((seg: TranscriptSegment) => {
+    setTranscripts((prev) => {
+      const idx = prev.findIndex((s) => s.id === seg.id);
+      if (idx === -1) return [...prev, seg];
+      const next = prev.slice();
+      next[idx] = seg;
+      return next;
+    });
+  }, []);
+
+  // Register the LiveKit transcription text-stream handler. Each stream carries
+  // one segment; chunks are text deltas we accumulate. The stream's attributes
+  // tell us the segment id and whether it's final; the sender identity tells us
+  // whether it's the customer (our local identity) or the agent.
+  const registerTranscription = useCallback(
+    (room: Room) => {
+      room.registerTextStreamHandler(TRANSCRIPTION_TOPIC, async (reader, participantInfo) => {
+        const attrs = reader.info.attributes ?? {};
+        const segmentId = attrs[ATTR_SEGMENT_ID] || reader.info.id;
+        const role: "user" | "agent" =
+          participantInfo.identity === localIdentityRef.current ? "user" : "agent";
+
+        let text = "";
+        try {
+          for await (const chunk of reader) {
+            text += chunk;
+            upsertTranscript({ id: segmentId, role, text, final: false });
+          }
+        } catch {
+          // Stream aborted (e.g. on disconnect); keep whatever we accumulated.
+        }
+
+        const isFinal = attrs[ATTR_FINAL] === "true" || attrs[ATTR_FINAL] === undefined;
+        upsertTranscript({ id: segmentId, role, text, final: isFinal });
+      });
+    },
+    [upsertTranscript],
+  );
+
   const start = useCallback(
     async (customerName?: string) => {
       setErrorMessage(null);
       setSpeaker("none");
+      setTranscripts([]);
       setMicMuted(false);
       setNeedsAudioUnlock(false);
       setState("connecting");
@@ -107,6 +156,9 @@ export function useVoiceSession(): VoiceSession {
 
       const room = new Room({ adaptiveStream: true, dynacast: true });
       roomRef.current = room;
+
+      // Register before connecting so we don't miss any early transcript streams.
+      registerTranscription(room);
 
       room
         .on(RoomEvent.TrackSubscribed, (track: RemoteTrack) => {
@@ -170,7 +222,7 @@ export function useVoiceSession(): VoiceSession {
       setNeedsAudioUnlock(!room.canPlaybackAudio);
       setState("listening");
     },
-    [attachRemoteAudio, cleanupRoom, fail],
+    [attachRemoteAudio, cleanupRoom, fail, registerTranscription],
   );
 
   const hangUp = useCallback(async () => {
@@ -201,6 +253,7 @@ export function useVoiceSession(): VoiceSession {
   const reset = useCallback(() => {
     setErrorMessage(null);
     setSpeaker("none");
+    setTranscripts([]);
     setMicMuted(false);
     setNeedsAudioUnlock(false);
     setState("idle");
@@ -218,6 +271,7 @@ export function useVoiceSession(): VoiceSession {
   return {
     state,
     speaker,
+    transcripts,
     errorMessage,
     micMuted,
     needsAudioUnlock,

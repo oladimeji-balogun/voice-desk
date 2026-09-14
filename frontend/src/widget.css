@@ -172,3 +172,69 @@
   font-size: 12px;
   line-height: 1.4;
 }
+
+/* Live transcript panel */
+.vd-transcript {
+  margin: 14px 0 4px;
+  max-height: 180px;
+  overflow-y: auto;
+  text-align: left;
+  background: #0f1218;
+  border: 1px solid var(--vd-border);
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  scroll-behavior: smooth;
+}
+
+.vd-transcript--empty {
+  align-items: center;
+  justify-content: center;
+  color: var(--vd-muted);
+  font-size: 13px;
+  min-height: 56px;
+}
+
+.vd-transcript--empty p {
+  margin: 0;
+}
+
+.vd-line {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.vd-line__who {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+.vd-line--user {
+  align-items: flex-end;
+  text-align: right;
+}
+
+.vd-line--user .vd-line__who {
+  color: var(--vd-user);
+}
+
+.vd-line--agent .vd-line__who {
+  color: var(--vd-agent);
+}
+
+.vd-line__text {
+  color: var(--vd-fg);
+}
+
+/* Interim (not-yet-final) segments render dimmed to signal they may change. */
+.vd-line--interim .vd-line__text {
+  color: var(--vd-muted);
+  font-style: italic;
+}

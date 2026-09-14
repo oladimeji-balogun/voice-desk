@@ -2227,17 +2227,15 @@ source = { editable = "." }
 dependencies = [
     { name = "livekit" },
     { name = "livekit-agents" },
-    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
-    { name = "numpy", version = "2.5.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "livekit-plugins-deepgram" },
+    { name = "livekit-plugins-silero" },
     { name = "python-dotenv" },
 ]
 
 [package.optional-dependencies]
 ai = [
     { name = "livekit-plugins-cartesia" },
-    { name = "livekit-plugins-deepgram" },
     { name = "livekit-plugins-openai" },
-    { name = "livekit-plugins-silero" },
 ]
 dev = [
     { name = "ruff" },
@@ -2248,10 +2246,9 @@ requires-dist = [
     { name = "livekit", specifier = ">=1.0.0" },
     { name = "livekit-agents", specifier = ">=1.0.0" },
     { name = "livekit-plugins-cartesia", marker = "extra == 'ai'", specifier = ">=1.0.0" },
-    { name = "livekit-plugins-deepgram", marker = "extra == 'ai'", specifier = ">=1.0.0" },
+    { name = "livekit-plugins-deepgram", specifier = ">=1.0.0" },
     { name = "livekit-plugins-openai", marker = "extra == 'ai'", specifier = ">=1.0.0" },
-    { name = "livekit-plugins-silero", marker = "extra == 'ai'", specifier = ">=1.0.0" },
-    { name = "numpy", specifier = ">=2.0.0" },
+    { name = "livekit-plugins-silero", specifier = ">=1.0.0" },
     { name = "python-dotenv", specifier = ">=1.0.1" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.7.0" },
 ]

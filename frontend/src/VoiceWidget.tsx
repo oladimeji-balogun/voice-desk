@@ -1,7 +1,9 @@
 // VoiceWidget — the embeddable support call UI.
 
+import { useEffect, useRef } from "react";
+
 import { useVoiceSession } from "./useVoiceSession";
-import type { Speaker, WidgetState } from "./types";
+import type { Speaker, TranscriptSegment, WidgetState } from "./types";
 
 function StatusLine({ state, speaker }: { state: WidgetState; speaker: Speaker }) {
   const text: Record<WidgetState, string> = {
@@ -37,10 +39,43 @@ function Orb({ state, speaker }: { state: WidgetState; speaker: Speaker }) {
   );
 }
 
+function Transcript({ segments }: { segments: TranscriptSegment[] }) {
+  const endRef = useRef<HTMLDivElement | null>(null);
+
+  // Keep the newest line in view as transcripts stream in.
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ block: "end" });
+  }, [segments]);
+
+  if (segments.length === 0) {
+    return (
+      <div className="vd-transcript vd-transcript--empty">
+        <p>Your conversation will appear here.</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="vd-transcript" aria-live="polite" aria-label="Live transcript">
+      {segments.map((seg) => (
+        <div
+          key={seg.id}
+          className={`vd-line vd-line--${seg.role} ${seg.final ? "" : "vd-line--interim"}`}
+        >
+          <span className="vd-line__who">{seg.role === "user" ? "You" : "Agent"}</span>
+          <span className="vd-line__text">{seg.text}</span>
+        </div>
+      ))}
+      <div ref={endRef} />
+    </div>
+  );
+}
+
 export function VoiceWidget() {
   const {
     state,
     speaker,
+    transcripts,
     errorMessage,
     micMuted,
     needsAudioUnlock,
@@ -52,6 +87,7 @@ export function VoiceWidget() {
   } = useVoiceSession();
 
   const inCall = state === "listening" || state === "connecting";
+  const showTranscript = state === "listening" || state === "ended";
 
   return (
     <div className="vd-card" role="region" aria-label="Voice support">
@@ -74,6 +110,8 @@ export function VoiceWidget() {
           Tap to enable audio
         </button>
       )}
+
+      {showTranscript && <Transcript segments={transcripts} />}
 
       <div className="vd-actions">
         {state === "idle" && (

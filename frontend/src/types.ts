@@ -20,3 +20,14 @@ export interface SessionResponse {
 
 // Who is currently speaking, for the turn indicator.
 export type Speaker = "none" | "user" | "agent";
+
+// A single transcript segment shown in the live transcript panel.
+export interface TranscriptSegment {
+  // Stable id per segment so interim updates replace, not duplicate.
+  id: string;
+  // "user" for the customer, "agent" for VoiceDesk.
+  role: "user" | "agent";
+  text: string;
+  // False while the segment is still being spoken/refined.
+  final: boolean;
+}

@@ -1,8 +1,9 @@
 # VoiceDesk Widget
 
 React + Vite embeddable voice support widget. Connects to the FastAPI backend
-for a LiveKit token, joins the room, publishes the microphone, and plays the
-agent's audio.
+for a LiveKit token, joins the room, publishes the microphone, plays the agent's
+audio, and shows a live transcript panel (user turns right, agent turns left;
+interim text is dimmed until final) fed by the `lk.transcription` text stream.
 
 ## Setup
 

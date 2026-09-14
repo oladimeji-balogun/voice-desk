@@ -1,13 +1,17 @@
-"""VoiceDesk LiveKit agent worker (Milestone 1).
+"""VoiceDesk LiveKit agent worker.
 
-Registers with the LiveKit server under an explicit agent name and accepts
-per-room job dispatches from the backend. On joining a room it plays a short
-greeting chime into the room to prove agent->browser audio flow, then idles
-until the room closes.
+Milestone 2 — STT pipeline:
+Registers with the LiveKit server under an explicit agent name, joins the
+dispatched room, and runs a Deepgram streaming speech-to-text pipeline via the
+LiveKit Agents `AgentSession`. Interim + final transcripts are:
+  - logged in the worker console, and
+  - forwarded to the browser widget over the `lk.transcription` text stream
+    (handled automatically by AgentSession when transcription output is enabled).
 
-STT / TTS / VAD / reasoning are added in later milestones. The structure here
-(entrypoint that connects, publishes audio, and reacts to participants) is the
-foundation those milestones build on.
+There is no LLM or TTS yet — the agent listens and transcribes only. Those
+pipelines arrive in Milestones 3+. The `entrypoint` structure here (connect ->
+start session -> react to transcripts) is the foundation for the full
+conversation loop.
 
 Run:
     uv run python -m voicedesk_agent.worker start
@@ -15,68 +19,102 @@ Run:
 
 from __future__ import annotations
 
-import asyncio
 import logging
 
-from livekit import rtc
-from livekit.agents import JobContext, WorkerOptions, cli
+from livekit.agents import (
+    Agent,
+    AgentSession,
+    JobContext,
+    RoomInputOptions,
+    RoomOutputOptions,
+    WorkerOptions,
+    cli,
+)
+from livekit.agents.voice.events import UserInputTranscribedEvent
+from livekit.plugins import deepgram, silero
 
-from . import audio
-from .config import AGENT_NAME, AGENT_PERSONA_NAME, STORE_NAME
+from . import config
 
 logger = logging.getLogger("voicedesk.agent")
 
 
-async def _publish_greeting(ctx: JobContext) -> None:
-    """Publish a mono audio track and play the greeting chime into the room."""
-    source = rtc.AudioSource(audio.SAMPLE_RATE, audio.NUM_CHANNELS)
-    track = rtc.LocalAudioTrack.create_audio_track("agent-audio", source)
+# The agent's static instructions. With no LLM wired yet these are unused for
+# generation, but they document the persona and are ready for Milestone 5.
+AGENT_INSTRUCTIONS = (
+    f"You are {config.AGENT_PERSONA_NAME}, a friendly voice support agent for "
+    f"{config.STORE_NAME}. You help customers with order status, returns, and "
+    "product questions. Keep replies short and natural for speech."
+)
 
-    options = rtc.TrackPublishOptions()
-    options.source = rtc.TrackSource.SOURCE_MICROPHONE
-    publication = await ctx.room.local_participant.publish_track(track, options)
-    logger.info("Published agent audio track: %s", publication.sid)
 
-    # Small delay so the subscriber has time to attach before the chime plays.
-    await asyncio.sleep(0.5)
+def _build_stt() -> deepgram.STT:
+    """Construct the Deepgram streaming STT.
 
-    pcm = audio.greeting_pcm()
-    for frame_data in audio.iter_frames(pcm):
-        frame = rtc.AudioFrame(
-            data=frame_data.tobytes(),
-            sample_rate=audio.SAMPLE_RATE,
-            num_channels=audio.NUM_CHANNELS,
-            samples_per_channel=audio.SAMPLES_PER_FRAME,
-        )
-        await source.capture_frame(frame)
-
-    logger.info(
-        "Played greeting chime as %s from %s support", AGENT_PERSONA_NAME, STORE_NAME
+    The Deepgram plugin reads DEEPGRAM_API_KEY from the environment when an
+    api_key isn't passed explicitly. We pass it through config so the same
+    .env-loading path is used everywhere.
+    """
+    return deepgram.STT(
+        model=config.STT_MODEL,
+        language=config.STT_LANGUAGE,
+        interim_results=True,
+        api_key=config.DEEPGRAM_API_KEY,
     )
 
 
 async def entrypoint(ctx: JobContext) -> None:
-    """Job entrypoint: connect to the assigned room and prove audio flow."""
+    """Job entrypoint: connect, then run an STT-only AgentSession."""
     logger.info("Agent job starting for room: %s", ctx.room.name)
+
+    if not config.stt_configured():
+        # Fail loud and clear rather than silently producing no transcripts.
+        logger.error(
+            "DEEPGRAM_API_KEY is not set. The STT pipeline cannot run. "
+            "Set it in the repo-root .env and restart the worker."
+        )
+        # Still connect so the room isn't left hanging; the widget will simply
+        # receive no transcripts.
+        await ctx.connect()
+        return
+
+    session: AgentSession = AgentSession(
+        stt=_build_stt(),
+        vad=silero.VAD.load(),
+    )
+
+    @session.on("user_input_transcribed")
+    def _on_transcript(ev: UserInputTranscribedEvent) -> None:
+        # Interim transcripts arrive rapidly as the user speaks; finals are the
+        # settled result for a turn. We log both, at different levels.
+        if ev.is_final:
+            logger.info("FINAL   [%s]: %s", ev.speaker_id or "user", ev.transcript)
+        else:
+            logger.debug("interim [%s]: %s", ev.speaker_id or "user", ev.transcript)
+
+    agent = Agent(instructions=AGENT_INSTRUCTIONS)
+
     await ctx.connect()
-    logger.info("Connected to room %s as %s", ctx.room.name, ctx.room.local_participant.identity)
+    logger.info(
+        "Connected to room %s as %s; starting STT session",
+        ctx.room.name,
+        ctx.room.local_participant.identity,
+    )
 
-    @ctx.room.on("participant_connected")
-    def _on_participant(participant: rtc.RemoteParticipant) -> None:
-        logger.info("Participant joined: %s", participant.identity)
-
-    @ctx.room.on("track_subscribed")
-    def _on_track(
-        track: rtc.Track,
-        publication: rtc.RemoteTrackPublication,
-        participant: rtc.RemoteParticipant,
-    ) -> None:
-        # In M1 we just log that we can hear the customer; STT wiring is M2.
-        if track.kind == rtc.TrackKind.KIND_AUDIO:
-            logger.info("Subscribed to customer audio from %s", participant.identity)
-
-    await _publish_greeting(ctx)
-    # Idle until the room/job ends. Later milestones run the conversation loop here.
+    await session.start(
+        agent,
+        room=ctx.room,
+        # Subscribe to the customer's microphone audio.
+        room_input_options=RoomInputOptions(audio_enabled=True),
+        # Forward transcripts to the client over the lk.transcription text stream.
+        room_output_options=RoomOutputOptions(
+            transcription_enabled=True,
+            # No TTS yet, so nothing to sync speech to; deliver transcripts
+            # as soon as they're available for a responsive live caption.
+            sync_transcription=False,
+            audio_enabled=False,
+        ),
+    )
+    logger.info("STT session started for room %s", ctx.room.name)
 
 
 def main() -> None:
@@ -89,7 +127,7 @@ def main() -> None:
     cli.run_app(
         WorkerOptions(
             entrypoint_fnc=entrypoint,
-            agent_name=AGENT_NAME,
+            agent_name=config.AGENT_NAME,
         )
     )
 

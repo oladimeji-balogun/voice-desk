@@ -8,17 +8,17 @@ dependencies = [
     "livekit-agents>=1.0.0",
     "livekit>=1.0.0",
     "python-dotenv>=1.0.1",
-    "numpy>=2.0.0",
+    # STT pipeline (Milestone 2): Deepgram streaming STT + Silero VAD for
+    # turn segmentation are core to the agent now.
+    "livekit-plugins-deepgram>=1.0.0",
+    "livekit-plugins-silero>=1.0.0",
 ]
 
 [project.optional-dependencies]
-# STT/TTS/LLM plugins come online in Milestone 2+. Listed here now so the
-# dependency surface is visible, but kept optional to keep M1 lean.
+# LLM (reasoning) and TTS plugins come online in Milestones 3/5.
 ai = [
-    "livekit-plugins-deepgram>=1.0.0",
     "livekit-plugins-openai>=1.0.0",
     "livekit-plugins-cartesia>=1.0.0",
-    "livekit-plugins-silero>=1.0.0",
 ]
 dev = [
     "ruff>=0.7.0",
