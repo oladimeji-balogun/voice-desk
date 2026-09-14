@@ -2225,34 +2225,34 @@ name = "voicedesk-agent"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "httpx" },
     { name = "livekit" },
     { name = "livekit-agents" },
+    { name = "livekit-plugins-cartesia" },
     { name = "livekit-plugins-deepgram" },
+    { name = "livekit-plugins-openai" },
     { name = "livekit-plugins-silero" },
     { name = "python-dotenv" },
 ]
 
 [package.optional-dependencies]
-ai = [
-    { name = "livekit-plugins-cartesia" },
-    { name = "livekit-plugins-openai" },
-]
 dev = [
     { name = "ruff" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "httpx", specifier = ">=0.27.0" },
     { name = "livekit", specifier = ">=1.0.0" },
     { name = "livekit-agents", specifier = ">=1.0.0" },
-    { name = "livekit-plugins-cartesia", marker = "extra == 'ai'", specifier = ">=1.0.0" },
+    { name = "livekit-plugins-cartesia", specifier = ">=1.0.0" },
     { name = "livekit-plugins-deepgram", specifier = ">=1.0.0" },
-    { name = "livekit-plugins-openai", marker = "extra == 'ai'", specifier = ">=1.0.0" },
+    { name = "livekit-plugins-openai", specifier = ">=1.0.0" },
     { name = "livekit-plugins-silero", specifier = ">=1.0.0" },
     { name = "python-dotenv", specifier = ">=1.0.1" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.7.0" },
 ]
-provides-extras = ["ai", "dev"]
+provides-extras = ["dev"]
 
 [[package]]
 name = "watchfiles"

@@ -1,0 +1,28 @@
+# VoiceDesk local infrastructure.
+#
+# Milestone 5 brings up Postgres with the pgvector extension for order data and
+# policy-document embeddings (RAG). The backend, agent worker, and frontend are
+# run directly during development (see the per-service READMEs); full container
+# packaging of those services lands in Milestone 7.
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: voicedesk-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: voicedesk
+      POSTGRES_PASSWORD: voicedesk
+      POSTGRES_DB: voicedesk
+    ports:
+      - "5432:5432"
+    volumes:
+      - voicedesk_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U voicedesk -d voicedesk"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  voicedesk_pgdata:

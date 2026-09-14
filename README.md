@@ -7,36 +7,39 @@ by [LiveKit](https://livekit.io) for audio transport and turn-taking.
 
 See [`voicedesk-spec.md`](./voicedesk-spec.md) for the full technical spec.
 
-> **Status: Milestone 4 — VAD, turn-taking & barge-in.**
-> On top of the Milestone 1–3 foundation (token issuance, room join, two-way
-> audio, Deepgram STT + live transcript, Cartesia TTS), the agent now uses
-> VAD-based turn detection to decide when the customer has finished speaking,
-> and supports barge-in: the customer can talk over the agent, which cancels its
-> speech and re-listens. There is no LLM yet — real generated responses arrive
-> with the reasoning layer in Milestone 5.
+> **Status: Milestone 5 — reasoning layer.**
+> The agent is now genuinely useful. On top of the Milestone 1–4 foundation
+> (token issuance, room join, STT + live transcript, TTS, VAD turn-taking &
+> barge-in), an OpenAI LLM with function tools classifies intent and calls tools
+> against a seeded Postgres order database, plus RAG over policy documents
+> (pgvector), so spoken answers about orders and policy are grounded in real
+> data — never hallucinated.
 
 ## Architecture (this milestone)
 
 ```
 Browser Widget  ──HTTP──►  FastAPI backend  ──dispatch──►  LiveKit server
- (React + Vite)             (token issuance)                     ▲
-      │  ▲                                                        │
-      │  ├── transcripts (lk.transcription text stream) ──────┐  │
-      │  └── agent speech (WebRTC audio, Cartesia TTS) ───────┤  │
-      └──────────────── WebRTC (mic audio) ───────────────────┼──┤
-                                                              │  │
-                        Agent worker (livekit-agents)  ──join─┘──┘
-                        AgentSession: Deepgram STT + Silero VAD + Cartesia TTS
-                        + VAD turn-taking & barge-in
+ (React + Vite)             token + order/policy APIs           ▲
+      │  ▲                        ▲     │                       │
+      │  │ transcripts + speech   │     ▼                       │
+      │  │                   ┌────┴──────────────┐              │
+      └──┴─ WebRTC (audio) ──┼─ Postgres +       │              │
+                             │  pgvector (RAG)   │              │
+                             └────▲──────────────┘              │
+                                  │ tool calls (HTTP)           │
+                        Agent worker (livekit-agents)  ──join───┘
+                        AgentSession: Deepgram STT + Silero VAD +
+                        Cartesia TTS + OpenAI LLM (function tools + RAG)
 ```
 
 ## Project layout
 
 | Path        | What it is                                                                |
 | ----------- | ------------------------------------------------------------------------- |
-| `backend/`  | FastAPI service — LiveKit token issuance, session lifecycle                |
-| `agent/`    | LiveKit Agents worker — Deepgram STT + Cartesia TTS listen/speak loop      |
+| `backend/`  | FastAPI — token issuance, session lifecycle, order/policy APIs, Postgres  |
+| `agent/`    | LiveKit Agents worker — STT + TTS + VAD + LLM reasoning with tools & RAG   |
 | `frontend/` | React + Vite embeddable voice widget with live transcript panel           |
+| `docker-compose.yml` | Postgres + pgvector for order data and policy embeddings         |
 | `.env.example` | Shared environment template (copy to `.env`)                           |
 
 ## Prerequisites
@@ -50,9 +53,9 @@ Browser Widget  ──HTTP──►  FastAPI backend  ──dispatch──►  L
   [deepgram.com](https://deepgram.com).
 - A **Cartesia** API key (`CARTESIA_API_KEY`) for text-to-speech —
   [cartesia.ai](https://cartesia.ai).
-
-> The OpenAI key is listed in `.env.example` for the reasoning layer (Milestone
-> 5). It is **not** required for Milestone 3.
+- An **OpenAI** API key (`OPENAI_API_KEY`) for the reasoning LLM and policy
+  embeddings — [platform.openai.com](https://platform.openai.com).
+- **Docker** (for the Postgres + pgvector container).
 
 ## Setup
 
@@ -63,28 +66,38 @@ Browser Widget  ──HTTP──►  FastAPI backend  ──dispatch──►  L
    # edit .env and fill in LIVEKIT_URL / LIVEKIT_API_KEY / LIVEKIT_API_SECRET
    ```
 
-2. **Backend**
+2. **Database** (Postgres + pgvector)
+
+   ```bash
+   docker compose up -d postgres
+   ```
+
+3. **Backend**
 
    ```bash
    cd backend
    uv sync --extra dev
+   uv run python -m app.db.seed   # seed mock orders + policy docs
    ```
 
-3. **Agent worker**
+4. **Agent worker**
 
    ```bash
    cd agent
    uv sync
    ```
 
-4. **Frontend**
+5. **Frontend**
 
    ```bash
    cd frontend
    npm install
    ```
 
-## Running (three terminals)
+## Running
+
+Start the database once (`docker compose up -d postgres`), then run these three
+in separate terminals:
 
 ```bash
 # 1) Backend  (http://localhost:8000)
@@ -98,9 +111,9 @@ cd frontend && npm run dev
 ```
 
 Open http://localhost:5173, click **Start call**, and allow microphone access.
-The agent joins the room and plays a short two-note chime — that's the
-agent→browser audio path confirmed. Your mic audio flows to the agent (visible in
-the worker logs as a subscribed audio track).
+The agent greets you, then you can ask about an order ("What's the status of
+order 4521?"), start a return, or ask a policy question — it answers from the
+seeded database and policy documents.
 
 ## Verifying without a browser
 
@@ -129,6 +142,11 @@ Milestone 3:
 | `LIVEKIT_API_SECRET`    | LiveKit API secret                               | yes           |
 | `DEEPGRAM_API_KEY`      | Deepgram streaming STT key                       | yes           |
 | `CARTESIA_API_KEY`      | Cartesia streaming TTS key                       | yes           |
+| `OPENAI_API_KEY`        | OpenAI key — reasoning LLM + policy embeddings   | yes           |
+| `DATABASE_URL`          | Async Postgres URL (default: docker compose)     | yes           |
+| `LLM_MODEL`             | Reasoning model (default `gpt-4.1-mini`)         | no            |
+| `BACKEND_URL`           | Backend URL the agent tools call                 | no            |
+| `EMBEDDING_MODEL`       | Embedding model (default `text-embedding-3-small`)| no           |
 | `STT_MODEL`             | Deepgram model (default `nova-3`)                | no            |
 | `STT_LANGUAGE`          | STT language (default `en-US`)                   | no            |
 | `TTS_MODEL`             | Cartesia model (default `sonic-3`)               | no            |
@@ -149,12 +167,12 @@ explicit dispatch targets the right worker.
 
 ## Roadmap
 
-Milestones 1–4 are complete. Next up (per the spec):
+Milestones 1–6 are complete. Next up (per the spec):
 
 - [x] 1. LiveKit fundamentals (token issuance, room join, two-way audio)
 - [x] 2. STT pipeline (Deepgram streaming) + live transcript in the widget
 - [x] 3. TTS pipeline (Cartesia streaming) — agent greets and echoes (no LLM yet)
 - [x] 4. VAD & turn-taking + barge-in (VAD end-of-turn detection, interruptions)
-- [ ] 5. Reasoning layer (LangGraph tool-calling + RAG over policy docs)
-- [ ] 6. End-to-end grounded conversation loop
-- [ ] 7. Production hardening (auth, rate limiting, observability, Postgres, Docker Compose)
+- [x] 5. Reasoning layer (OpenAI tool-calling + RAG over policy docs, pgvector)
+- [x] 6. End-to-end grounded conversation loop (STT→LLM+tools→TTS, grounded)
+- [ ] 7. Production hardening (auth, rate limiting, observability, Docker packaging)

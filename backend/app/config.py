@@ -38,6 +38,20 @@ class Settings(BaseSettings):
         default="http://localhost:5173", alias="BACKEND_CORS_ORIGINS"
     )
 
+    # ── Database (Milestone 5) ──
+    # Async SQLAlchemy URL. Defaults to the docker-compose Postgres.
+    database_url: str = Field(
+        default="postgresql+asyncpg://voicedesk:voicedesk@localhost:5432/voicedesk",
+        alias="DATABASE_URL",
+    )
+
+    # ── RAG / embeddings (Milestone 5) ──
+    openai_api_key: str = Field(default="", alias="OPENAI_API_KEY")
+    embedding_model: str = Field(default="text-embedding-3-small", alias="EMBEDDING_MODEL")
+    # Dimension of text-embedding-3-small. Kept in config so the vector column
+    # and query vectors stay in sync.
+    embedding_dim: int = Field(default=1536, alias="EMBEDDING_DIM")
+
     @property
     def cors_origins(self) -> list[str]:
         """Parse the comma-separated CORS origins into a list."""
@@ -47,6 +61,11 @@ class Settings(BaseSettings):
     def livekit_configured(self) -> bool:
         """True only when all LiveKit credentials are present."""
         return bool(self.livekit_url and self.livekit_api_key and self.livekit_api_secret)
+
+    @property
+    def embeddings_configured(self) -> bool:
+        """True when an OpenAI key is present for embeddings/RAG."""
+        return bool(self.openai_api_key)
 
 
 @lru_cache

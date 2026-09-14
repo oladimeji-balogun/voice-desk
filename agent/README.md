@@ -3,22 +3,21 @@
 LiveKit Agents worker process. Registers with the LiveKit server under an
 explicit `agent_name` and accepts per-room job dispatches from the backend.
 
-**Milestone 4 scope:** the worker runs a full listen/speak loop with turn-taking
-and barge-in via LiveKit Agents' `AgentSession`:
+**Milestone 5 scope:** the worker runs the full grounded conversation loop via
+LiveKit Agents' `AgentSession`:
 
-- Deepgram streaming STT transcribes the customer (Milestone 2). Interim and
-  final transcripts are logged and forwarded to the widget over the
-  `lk.transcription` text stream.
-- Cartesia streaming TTS lets the agent speak back (Milestone 3). It greets the
-  caller on connect and, after each final transcript, speaks a short placeholder
-  acknowledgement that echoes what it heard.
-- Silero-VAD-based turn detection decides when the customer's turn is complete
-  (tunable end-of-turn silence), and barge-in lets the customer talk over the
-  agent — cancelling its speech and re-listening (Milestone 4).
+- Deepgram streaming STT transcribes the customer (M2), forwarded to the widget
+  over the `lk.transcription` text stream.
+- Cartesia streaming TTS speaks responses back (M3).
+- Silero-VAD turn detection + barge-in (M4).
+- An OpenAI LLM with function tools is the reasoning layer (M5). It classifies
+  intent and calls tools — `get_order_status`, `get_customer_orders`,
+  `get_return_policy` (RAG), `initiate_return` — against the backend's internal
+  APIs, so every spoken order/policy fact is grounded in real data, never
+  invented. See `voicedesk_agent/support_agent.py`.
 
-There is no LLM yet — the spoken replies are a deterministic stand-in to prove
-the audio path. Real generated responses arrive with the reasoning layer in
-Milestone 5.
+The backend must be running (and Postgres seeded) for the tools to work — the
+agent reaches it at `BACKEND_URL` (default `http://localhost:8000`).
 
 ## Setup
 
@@ -45,6 +44,8 @@ Optional tuning:
 - Turn-taking: `TURN_ENDPOINTING_DELAY` (`0.7`s end-of-turn silence),
   `TURN_MAX_DELAY` (`3.0`s), `INTERRUPTIONS_ENABLED` (`true`),
   `MIN_INTERRUPTION_DURATION` (`0.5`s)
+- Reasoning: `OPENAI_API_KEY` (required for answers), `LLM_MODEL`
+  (`gpt-4.1-mini`), `BACKEND_URL` (`http://localhost:8000`)
 - Persona: `AGENT_PERSONA_NAME`, `STORE_NAME`, `AGENT_GREETING`
 
 ## Run
@@ -61,9 +62,14 @@ transcripts). Agent state transitions are logged as `agent state: X -> Y`
 (`listening`/`thinking`/`speaking`); a jump from `speaking` back to `listening`
 mid-reply is a successful barge-in.
 
+Tool calls are logged (`tool get_order_status(...)`), and per-turn latency
+(LLM/TTS) plus an end-of-session usage summary are logged via the metrics hooks.
+
 Graceful degradation:
 
 - Without `DEEPGRAM_API_KEY` the worker logs an error, connects, and produces no
   transcripts rather than crashing.
 - Without `CARTESIA_API_KEY` the worker logs a warning and runs STT-only (it
   transcribes but does not speak).
+- Without `OPENAI_API_KEY` there is no reasoning LLM: the agent greets and says
+  it can't answer questions right now, rather than guessing.

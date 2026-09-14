@@ -21,6 +21,10 @@ AGENT_NAME = os.getenv("AGENT_NAME", "voicedesk-agent")
 AGENT_PERSONA_NAME = os.getenv("AGENT_PERSONA_NAME", "Riley")
 STORE_NAME = os.getenv("STORE_NAME", "Northwind")
 
+# ── Backend (Milestone 5) ──
+# Base URL of the FastAPI backend the agent's tools call for order/policy data.
+BACKEND_URL = os.getenv("BACKEND_URL", "http://localhost:8000").rstrip("/")
+
 # ── STT (Milestone 2) ──
 DEEPGRAM_API_KEY = os.getenv("DEEPGRAM_API_KEY", "")
 # Deepgram model + language. nova-3 is the current streaming default.
@@ -52,6 +56,16 @@ GREETING = os.getenv(
 def tts_configured() -> bool:
     """True when a Cartesia API key is present."""
     return bool(CARTESIA_API_KEY)
+
+
+# ── LLM / reasoning (Milestone 5) ──
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
+LLM_MODEL = os.getenv("LLM_MODEL", "gpt-4.1-mini")
+
+
+def llm_configured() -> bool:
+    """True when an OpenAI API key is present for the reasoning LLM."""
+    return bool(OPENAI_API_KEY)
 
 
 def _env_float(name: str, default: float) -> float:
