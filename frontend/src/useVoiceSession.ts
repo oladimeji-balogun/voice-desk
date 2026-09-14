@@ -29,6 +29,8 @@ import type { Speaker, TranscriptSegment, WidgetState } from "./types";
 const TRANSCRIPTION_TOPIC = "lk.transcription";
 const ATTR_SEGMENT_ID = "lk.segment_id";
 const ATTR_FINAL = "lk.transcription_final";
+// Agent lifecycle state, published by the agent as a participant attribute.
+const ATTR_AGENT_STATE = "lk.agent.state";
 
 interface VoiceSession {
   state: WidgetState;
@@ -171,15 +173,33 @@ export function useVoiceSession(): VoiceSession {
           },
         )
         .on(RoomEvent.ActiveSpeakersChanged, (speakers: Participant[]) => {
-          if (speakers.length === 0) {
-            setSpeaker("none");
-            return;
-          }
           const localId = localIdentityRef.current;
           const localIsSpeaking = speakers.some((s) => s.identity === localId);
-          // If both are speaking (barge-in), prioritize showing the user's turn.
-          setSpeaker(localIsSpeaking ? "user" : "agent");
+          if (localIsSpeaking) {
+            // The customer speaking always wins the indicator — this is also
+            // how a barge-in surfaces (user talks while agent is speaking).
+            setSpeaker("user");
+            return;
+          }
+          // Not the user. Defer to the agent's own state (set via attributes);
+          // fall back to "none" only if the agent isn't actively speaking.
+          setSpeaker((prev) => (prev === "agent" ? "agent" : "none"));
         })
+        .on(
+          RoomEvent.ParticipantAttributesChanged,
+          (changed: Record<string, string>, participant: Participant) => {
+            // Only the agent publishes lk.agent.state; ignore the local user.
+            if (participant.identity === localIdentityRef.current) return;
+            const agentState = changed[ATTR_AGENT_STATE] ?? participant.attributes[ATTR_AGENT_STATE];
+            if (!agentState) return;
+            // "speaking" -> show agent turn; anything else (listening/thinking/
+            // idle) clears it unless the user is currently speaking.
+            setSpeaker((prev) => {
+              if (agentState === "speaking") return "agent";
+              return prev === "user" ? "user" : "none";
+            });
+          },
+        )
         .on(RoomEvent.AudioPlaybackStatusChanged, () => {
           setNeedsAudioUnlock(!room.canPlaybackAudio);
         })

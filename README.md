@@ -7,13 +7,13 @@ by [LiveKit](https://livekit.io) for audio transport and turn-taking.
 
 See [`voicedesk-spec.md`](./voicedesk-spec.md) for the full technical spec.
 
-> **Status: Milestone 3 — TTS pipeline.**
-> On top of the Milestone 1–2 foundation (token issuance, room join, two-way
-> audio, Deepgram STT + live transcript), the agent now speaks back with
-> Cartesia streaming TTS. It greets the caller on connect and, after each final
-> transcript, speaks a short placeholder acknowledgement that echoes what it
-> heard. There is no LLM yet — real generated responses arrive with the
-> reasoning layer in Milestone 5; barge-in/turn-taking is refined in Milestone 4.
+> **Status: Milestone 4 — VAD, turn-taking & barge-in.**
+> On top of the Milestone 1–3 foundation (token issuance, room join, two-way
+> audio, Deepgram STT + live transcript, Cartesia TTS), the agent now uses
+> VAD-based turn detection to decide when the customer has finished speaking,
+> and supports barge-in: the customer can talk over the agent, which cancels its
+> speech and re-listens. There is no LLM yet — real generated responses arrive
+> with the reasoning layer in Milestone 5.
 
 ## Architecture (this milestone)
 
@@ -27,6 +27,7 @@ Browser Widget  ──HTTP──►  FastAPI backend  ──dispatch──►  L
                                                               │  │
                         Agent worker (livekit-agents)  ──join─┘──┘
                         AgentSession: Deepgram STT + Silero VAD + Cartesia TTS
+                        + VAD turn-taking & barge-in
 ```
 
 ## Project layout
@@ -134,6 +135,10 @@ Milestone 3:
 | `TTS_VOICE`             | Cartesia voice id                                | no            |
 | `TTS_LANGUAGE`          | TTS language (default `en`)                      | no            |
 | `AGENT_GREETING`        | Spoken greeting on connect                       | no            |
+| `TURN_ENDPOINTING_DELAY`| End-of-turn silence in seconds (default `0.7`)   | no            |
+| `TURN_MAX_DELAY`        | Max turn wait in seconds (default `3.0`)         | no            |
+| `INTERRUPTIONS_ENABLED` | Allow barge-in (default `true`)                  | no            |
+| `MIN_INTERRUPTION_DURATION` | Min speech (s) to interrupt (default `0.5`)  | no            |
 | `TOKEN_TTL_SECONDS`     | Access-token lifetime (default 600)              | no            |
 | `AGENT_NAME`            | Agent worker name for explicit dispatch          | no            |
 | `BACKEND_CORS_ORIGINS`  | Comma-separated allowed widget origins           | no            |
@@ -144,12 +149,12 @@ explicit dispatch targets the right worker.
 
 ## Roadmap
 
-Milestones 1–3 are complete. Next up (per the spec):
+Milestones 1–4 are complete. Next up (per the spec):
 
 - [x] 1. LiveKit fundamentals (token issuance, room join, two-way audio)
 - [x] 2. STT pipeline (Deepgram streaming) + live transcript in the widget
 - [x] 3. TTS pipeline (Cartesia streaming) — agent greets and echoes (no LLM yet)
-- [ ] 4. VAD & turn-taking + barge-in
+- [x] 4. VAD & turn-taking + barge-in (VAD end-of-turn detection, interruptions)
 - [ ] 5. Reasoning layer (LangGraph tool-calling + RAG over policy docs)
 - [ ] 6. End-to-end grounded conversation loop
 - [ ] 7. Production hardening (auth, rate limiting, observability, Postgres, Docker Compose)

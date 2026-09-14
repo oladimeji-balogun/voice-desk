@@ -1,6 +1,6 @@
 """VoiceDesk LiveKit agent worker.
 
-Milestone 3 — STT + TTS pipeline:
+Milestone 4 — STT + TTS with VAD turn-taking and barge-in:
 Registers with the LiveKit server under an explicit agent name, joins the
 dispatched room, and runs a full listen/speak loop via the LiveKit Agents
 `AgentSession`:
@@ -10,11 +10,13 @@ dispatched room, and runs a full listen/speak loop via the LiveKit Agents
   - Cartesia streaming TTS lets the agent speak back into the room. On connect
     the agent speaks a greeting; after each final user transcript it speaks a
     short acknowledgement that echoes what it heard.
+  - Silero-VAD-based turn-taking decides when the customer's turn is complete
+    (configurable end-of-turn silence), and barge-in lets the customer talk
+    over the agent — cancelling its speech and re-listening.
 
 There is no LLM yet — the spoken responses are a deterministic placeholder to
-prove the audio-out path end to end. Real generated responses arrive with the
-reasoning layer in Milestone 5, and barge-in/turn-taking is refined in
-Milestone 4.
+prove the audio path end to end. Real generated responses arrive with the
+reasoning layer in Milestone 5.
 
 Run:
     uv run python -m voicedesk_agent.worker start
@@ -33,7 +35,7 @@ from livekit.agents import (
     WorkerOptions,
     cli,
 )
-from livekit.agents.voice.events import UserInputTranscribedEvent
+from livekit.agents.voice.events import AgentStateChangedEvent, UserInputTranscribedEvent
 from livekit.plugins import cartesia, deepgram, silero
 
 from . import config
@@ -110,9 +112,20 @@ async def entrypoint(ctx: JobContext) -> None:
         stt=_build_stt(),
         tts=_build_tts() if has_tts else None,
         vad=silero.VAD.load(),
-        # Disable barge-in for M3 so the placeholder echo plays fully.
-        # Milestone 4 re-enables this with proper turn-taking.
-        allow_interruptions=False,
+        # Turn-taking + barge-in (Milestone 4). VAD-based end-of-turn detection
+        # using the Silero VAD above; interruptions let the customer talk over
+        # the agent, which cancels the agent's speech and re-listens.
+        turn_handling={
+            "turn_detection": "vad",
+            "endpointing": {
+                "min_delay": config.TURN_ENDPOINTING_DELAY,
+                "max_delay": config.TURN_MAX_DELAY,
+            },
+            "interruption": {
+                "enabled": config.INTERRUPTIONS_ENABLED,
+                "min_duration": config.MIN_INTERRUPTION_DURATION,
+            },
+        },
     )
 
     @session.on("user_input_transcribed")
@@ -122,9 +135,17 @@ async def entrypoint(ctx: JobContext) -> None:
             if has_tts:
                 reply = _placeholder_reply(ev.transcript)
                 logger.info("REPLY: %s", reply)
+                # Interruptible by default now that barge-in is enabled at the
+                # session level — if the customer speaks over this, it cancels.
                 session.say(reply)
         else:
             logger.debug("interim [%s]: %s", ev.speaker_id or "user", ev.transcript)
+
+    @session.on("agent_state_changed")
+    def _on_agent_state(ev: AgentStateChangedEvent) -> None:
+        # idle -> initializing -> listening -> thinking -> speaking. A jump from
+        # speaking back to listening mid-reply indicates a successful barge-in.
+        logger.info("agent state: %s -> %s", ev.old_state, ev.new_state)
 
     agent = Agent(instructions=AGENT_INSTRUCTIONS)
 

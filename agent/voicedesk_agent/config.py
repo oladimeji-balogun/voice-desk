@@ -52,3 +52,36 @@ GREETING = os.getenv(
 def tts_configured() -> bool:
     """True when a Cartesia API key is present."""
     return bool(CARTESIA_API_KEY)
+
+
+def _env_float(name: str, default: float) -> float:
+    raw = os.getenv(name)
+    if raw is None or raw.strip() == "":
+        return default
+    try:
+        return float(raw)
+    except ValueError:
+        return default
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in ("1", "true", "yes", "on")
+
+
+# ── Turn-taking & barge-in (Milestone 4) ──
+# End-of-turn detection uses the Silero VAD. TURN_ENDPOINTING_DELAY is how long
+# (seconds) of silence after speech before the customer's turn is considered
+# complete. Spec target: ~0.7–1.0s. Lower feels snappier but risks cutting off
+# mid-thought; higher feels more patient but adds latency.
+TURN_ENDPOINTING_DELAY = _env_float("TURN_ENDPOINTING_DELAY", 0.7)
+# Maximum time to wait before force-ending a turn even if speech continues.
+TURN_MAX_DELAY = _env_float("TURN_MAX_DELAY", 3.0)
+
+# Barge-in: whether the customer can interrupt the agent mid-response.
+INTERRUPTIONS_ENABLED = _env_bool("INTERRUPTIONS_ENABLED", True)
+# Minimum speech length (seconds) that counts as an interruption, to avoid
+# short noises (a cough, "uh-huh") cancelling the agent's speech.
+MIN_INTERRUPTION_DURATION = _env_float("MIN_INTERRUPTION_DURATION", 0.5)

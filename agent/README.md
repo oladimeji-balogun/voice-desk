@@ -3,8 +3,8 @@
 LiveKit Agents worker process. Registers with the LiveKit server under an
 explicit `agent_name` and accepts per-room job dispatches from the backend.
 
-**Milestone 3 scope:** the worker runs a full listen/speak loop via LiveKit
-Agents' `AgentSession`:
+**Milestone 4 scope:** the worker runs a full listen/speak loop with turn-taking
+and barge-in via LiveKit Agents' `AgentSession`:
 
 - Deepgram streaming STT transcribes the customer (Milestone 2). Interim and
   final transcripts are logged and forwarded to the widget over the
@@ -12,10 +12,13 @@ Agents' `AgentSession`:
 - Cartesia streaming TTS lets the agent speak back (Milestone 3). It greets the
   caller on connect and, after each final transcript, speaks a short placeholder
   acknowledgement that echoes what it heard.
+- Silero-VAD-based turn detection decides when the customer's turn is complete
+  (tunable end-of-turn silence), and barge-in lets the customer talk over the
+  agent — cancelling its speech and re-listening (Milestone 4).
 
 There is no LLM yet — the spoken replies are a deterministic stand-in to prove
-the audio-out path. Real generated responses arrive with the reasoning layer in
-Milestone 5; barge-in/turn-taking is refined in Milestone 4.
+the audio path. Real generated responses arrive with the reasoning layer in
+Milestone 5.
 
 ## Setup
 
@@ -35,9 +38,14 @@ Populate the repo-root `.env` with:
 - `CARTESIA_API_KEY` — text-to-speech (https://cartesia.ai)
 
 `AGENT_NAME` must match the backend's `AGENT_NAME` (default `voicedesk-agent`).
-Optional tuning: `STT_MODEL` (default `nova-3`), `STT_LANGUAGE` (`en-US`),
-`TTS_MODEL` (`sonic-3`), `TTS_VOICE`, `TTS_LANGUAGE` (`en`), and the persona vars
-`AGENT_PERSONA_NAME`, `STORE_NAME`, `AGENT_GREETING`.
+Optional tuning:
+
+- STT: `STT_MODEL` (`nova-3`), `STT_LANGUAGE` (`en-US`)
+- TTS: `TTS_MODEL` (`sonic-3`), `TTS_VOICE`, `TTS_LANGUAGE` (`en`)
+- Turn-taking: `TURN_ENDPOINTING_DELAY` (`0.7`s end-of-turn silence),
+  `TURN_MAX_DELAY` (`3.0`s), `INTERRUPTIONS_ENABLED` (`true`),
+  `MIN_INTERRUPTION_DURATION` (`0.5`s)
+- Persona: `AGENT_PERSONA_NAME`, `STORE_NAME`, `AGENT_GREETING`
 
 ## Run
 
@@ -49,7 +57,9 @@ uv run python -m voicedesk_agent.worker start
 The `start` subcommand is provided by the LiveKit Agents CLI. On a call the
 agent greets the caller, then for each final transcript logs `FINAL [...]:
 <text>` and `REPLY: <text>` and speaks the reply (DEBUG level also shows interim
-transcripts).
+transcripts). Agent state transitions are logged as `agent state: X -> Y`
+(`listening`/`thinking`/`speaking`); a jump from `speaking` back to `listening`
+mid-reply is a successful barge-in.
 
 Graceful degradation:
 
