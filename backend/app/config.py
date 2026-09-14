@@ -38,6 +38,17 @@ class Settings(BaseSettings):
         default="http://localhost:5173", alias="BACKEND_CORS_ORIGINS"
     )
 
+    # ── Rate limiting (Milestone 7) ──
+    # Max calls to POST /api/voice/session per IP per time window.
+    # Format is "count/period" e.g. "10/minute". Set to "" to disable.
+    rate_limit_session: str = Field(default="10/minute", alias="RATE_LIMIT_SESSION")
+
+    # ── Internal API auth (Milestone 7) ──
+    # Shared secret the agent sends in X-Internal-Secret on /api/orders etc.
+    # When empty (dev default) the check is skipped. In production, set a
+    # random string (at least 32 chars) in both backend and agent .env.
+    internal_api_secret: str = Field(default="", alias="INTERNAL_API_SECRET")
+
     # ── Database (Milestone 5) ──
     # Async SQLAlchemy URL. Defaults to the docker-compose Postgres.
     database_url: str = Field(

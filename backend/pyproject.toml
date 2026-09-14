@@ -17,6 +17,8 @@ dependencies = [
     "pgvector>=0.3.0",
     # RAG embeddings (Milestone 5)
     "openai>=1.50.0",
+    # Rate limiting (Milestone 7)
+    "slowapi>=0.1.9",
 ]
 
 [project.optional-dependencies]

@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from ..config import Settings, get_settings
+from ..limiter import limiter
 from ..livekit_service import LiveKitConfigError, dispatch_agent, issue_access_token
 from ..schemas import CreateSessionRequest, CreateSessionResponse, SessionEndedResponse
-from ..sessions import store
+from ..sessions import persist_session_end, persist_session_start, store
 
 logger = logging.getLogger("voicedesk.voice")
 
@@ -21,7 +22,9 @@ router = APIRouter(prefix="/api/voice", tags=["voice"])
     response_model=CreateSessionResponse,
     status_code=status.HTTP_201_CREATED,
 )
+@limiter.limit(get_settings().rate_limit_session or "10/minute")
 async def create_session(
+    request: Request,  # required by slowapi for IP extraction
     body: CreateSessionRequest | None = None,
     settings: Settings = Depends(get_settings),
 ) -> CreateSessionResponse:
@@ -51,6 +54,9 @@ async def create_session(
     # Best-effort agent dispatch; safe to ignore failures for now.
     await dispatch_agent(settings, room_name=session.room_name)
 
+    # Persist session to Postgres (best-effort; non-blocking on DB failure).
+    await persist_session_start(session)
+
     logger.info("Created session %s (room %s)", session.session_id, session.room_name)
     return CreateSessionResponse(
         session_id=session.session_id,
@@ -70,5 +76,9 @@ async def end_session(session_id: str) -> SessionEndedResponse:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Unknown session"
         )
+    # Persist to Postgres (best-effort).
+    session = store.get(session_id)
+    if session:
+        await persist_session_end(session)
     logger.info("Ended session %s (ended=%s)", session_id, ended)
     return SessionEndedResponse(session_id=session_id, ended=ended)

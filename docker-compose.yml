@@ -1,11 +1,18 @@
-# VoiceDesk local infrastructure.
+# VoiceDesk — full local stack.
 #
-# Milestone 5 brings up Postgres with the pgvector extension for order data and
-# policy-document embeddings (RAG). The backend, agent worker, and frontend are
-# run directly during development (see the per-service READMEs); full container
-# packaging of those services lands in Milestone 7.
+# Runs Postgres+pgvector, the FastAPI backend, and the LiveKit agent worker.
+# The React frontend is a Vite dev server or static build and is not included.
+#
+# Quickstart:
+#   cp .env.example .env       # fill in LiveKit / API keys
+#   docker compose up -d
+#   docker compose exec backend uv run python -m app.db.seed
+#
+# To rebuild after code changes:
+#   docker compose build && docker compose up -d
 
 services:
+  # ── Postgres + pgvector ───────────────────────────────────────────────────
   postgres:
     image: pgvector/pgvector:pg16
     container_name: voicedesk-postgres
@@ -23,6 +30,46 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+
+  # ── FastAPI backend ────────────────────────────────────────────────────────
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: voicedesk-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      # Override DATABASE_URL to use the compose service name.
+      DATABASE_URL: postgresql+asyncpg://voicedesk:voicedesk@postgres:5432/voicedesk
+    healthcheck:
+      test: ["CMD", "python", "-c",
+        "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  # ── LiveKit agent worker ───────────────────────────────────────────────────
+  agent:
+    build:
+      context: ./agent
+      dockerfile: Dockerfile
+    container_name: voicedesk-agent
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      # Agent calls backend by the compose service name.
+      BACKEND_URL: http://backend:8000
 
 volumes:
   voicedesk_pgdata:

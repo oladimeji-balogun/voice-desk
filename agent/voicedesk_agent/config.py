@@ -24,6 +24,8 @@ STORE_NAME = os.getenv("STORE_NAME", "Northwind")
 # ── Backend (Milestone 5) ──
 # Base URL of the FastAPI backend the agent's tools call for order/policy data.
 BACKEND_URL = os.getenv("BACKEND_URL", "http://localhost:8000").rstrip("/")
+# Shared secret sent in X-Internal-Secret on backend API calls (Milestone 7).
+INTERNAL_API_SECRET = os.getenv("INTERNAL_API_SECRET", "")
 
 # ── STT (Milestone 2) ──
 DEEPGRAM_API_KEY = os.getenv("DEEPGRAM_API_KEY", "")

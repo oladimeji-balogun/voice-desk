@@ -1,13 +1,12 @@
 """Thin async HTTP client for the VoiceDesk backend's internal APIs.
 
-The agent's function tools call these to fetch grounded order/policy data. Each
-method returns plain dicts/None and never raises for expected "not found"
-cases, so the tool layer can turn them into natural spoken responses.
+Sends X-Internal-Secret when INTERNAL_API_SECRET is set (Milestone 7 hardening).
 """
 
 from __future__ import annotations
 
 import logging
+import os
 
 import httpx
 
@@ -15,15 +14,21 @@ from . import config
 
 logger = logging.getLogger("voicedesk.backend")
 
-# Short timeout: these are localhost calls and must not stall the voice turn.
 _TIMEOUT = httpx.Timeout(8.0)
+
+
+def _headers() -> dict[str, str]:
+    secret = os.getenv("INTERNAL_API_SECRET", "")
+    if secret:
+        return {"X-Internal-Secret": secret}
+    return {}
 
 
 async def _get(path: str, params: dict | None = None) -> httpx.Response | None:
     url = f"{config.BACKEND_URL}{path}"
     try:
         async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
-            return await client.get(url, params=params)
+            return await client.get(url, params=params, headers=_headers())
     except httpx.HTTPError as exc:
         logger.warning("Backend GET %s failed: %s", path, exc)
         return None
@@ -33,7 +38,7 @@ async def _post(path: str, json: dict) -> httpx.Response | None:
     url = f"{config.BACKEND_URL}{path}"
     try:
         async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
-            return await client.post(url, json=json)
+            return await client.post(url, json=json, headers=_headers())
     except httpx.HTTPError as exc:
         logger.warning("Backend POST %s failed: %s", path, exc)
         return None

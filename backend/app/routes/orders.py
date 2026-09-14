@@ -14,6 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from ..auth import require_internal
 from ..config import get_settings
 from ..db.models import Customer, Order, Return
 from ..db.session import get_db
@@ -28,7 +29,12 @@ from ..schemas import (
 
 logger = logging.getLogger("voicedesk.orders")
 
-router = APIRouter(prefix="/api", tags=["orders"])
+router = APIRouter(
+    prefix="/api",
+    tags=["orders"],
+    # All order/customer/policy routes require the internal secret when configured.
+    dependencies=[Depends(require_internal)],
+)
 
 
 def _order_to_response(order: Order) -> OrderResponse:

@@ -7,13 +7,10 @@ by [LiveKit](https://livekit.io) for audio transport and turn-taking.
 
 See [`voicedesk-spec.md`](./voicedesk-spec.md) for the full technical spec.
 
-> **Status: Milestone 5 — reasoning layer.**
-> The agent is now genuinely useful. On top of the Milestone 1–4 foundation
-> (token issuance, room join, STT + live transcript, TTS, VAD turn-taking &
-> barge-in), an OpenAI LLM with function tools classifies intent and calls tools
-> against a seeded Postgres order database, plus RAG over policy documents
-> (pgvector), so spoken answers about orders and policy are grounded in real
-> data — never hallucinated.
+> **Status: Milestone 7 — production hardening. All milestones complete.**
+> VoiceDesk is fully built: voice widget → STT → grounded LLM reasoning with
+> order/policy tools → TTS, with VAD turn-taking, barge-in, rate limiting,
+> internal API auth, session persistence, and a full Docker Compose stack.
 
 ## Architecture (this milestone)
 
@@ -115,6 +112,28 @@ The agent greets you, then you can ask about an order ("What's the status of
 order 4521?"), start a return, or ask a policy question — it answers from the
 seeded database and policy documents.
 
+## Docker full-stack (Milestone 7)
+
+Run the backend, agent worker, and Postgres in containers with one command:
+
+```bash
+cp .env.example .env          # fill in all API keys
+docker compose up -d          # starts postgres + backend + agent
+docker compose exec backend uv run python -m app.db.seed   # seed data once
+```
+
+Then start the widget locally as before:
+
+```bash
+cd frontend && npm run dev    # http://localhost:5173
+```
+
+To rebuild after code changes:
+
+```bash
+docker compose build && docker compose up -d
+```
+
 ## Verifying without a browser
 
 ```bash
@@ -167,12 +186,12 @@ explicit dispatch targets the right worker.
 
 ## Roadmap
 
-Milestones 1–6 are complete. Next up (per the spec):
+Milestones 1–7 are complete. VoiceDesk v1 is done.
 
 - [x] 1. LiveKit fundamentals (token issuance, room join, two-way audio)
 - [x] 2. STT pipeline (Deepgram streaming) + live transcript in the widget
-- [x] 3. TTS pipeline (Cartesia streaming) — agent greets and echoes (no LLM yet)
-- [x] 4. VAD & turn-taking + barge-in (VAD end-of-turn detection, interruptions)
-- [x] 5. Reasoning layer (OpenAI tool-calling + RAG over policy docs, pgvector)
-- [x] 6. End-to-end grounded conversation loop (STT→LLM+tools→TTS, grounded)
-- [ ] 7. Production hardening (auth, rate limiting, observability, Docker packaging)
+- [x] 3. TTS pipeline (Cartesia streaming) — agent greets and responds
+- [x] 4. VAD & turn-taking + barge-in
+- [x] 5. Reasoning layer (OpenAI tool-calling + RAG, pgvector)
+- [x] 6. End-to-end grounded conversation loop
+- [x] 7. Production hardening (rate limiting, internal auth, session persistence, Docker)
