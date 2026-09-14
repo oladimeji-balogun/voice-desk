@@ -7,12 +7,13 @@ by [LiveKit](https://livekit.io) for audio transport and turn-taking.
 
 See [`voicedesk-spec.md`](./voicedesk-spec.md) for the full technical spec.
 
-> **Status: Milestone 2 — STT pipeline.**
-> On top of the Milestone 1 foundation (token issuance, room join, two-way
-> audio), the agent now runs Deepgram streaming speech-to-text. Live interim and
-> final transcripts are logged by the worker and shown in the widget's live
-> transcript panel. TTS, VAD/turn-taking refinements, and the reasoning layer
-> arrive in later milestones (see the spec's Development Milestones).
+> **Status: Milestone 3 — TTS pipeline.**
+> On top of the Milestone 1–2 foundation (token issuance, room join, two-way
+> audio, Deepgram STT + live transcript), the agent now speaks back with
+> Cartesia streaming TTS. It greets the caller on connect and, after each final
+> transcript, speaks a short placeholder acknowledgement that echoes what it
+> heard. There is no LLM yet — real generated responses arrive with the
+> reasoning layer in Milestone 5; barge-in/turn-taking is refined in Milestone 4.
 
 ## Architecture (this milestone)
 
@@ -20,21 +21,22 @@ See [`voicedesk-spec.md`](./voicedesk-spec.md) for the full technical spec.
 Browser Widget  ──HTTP──►  FastAPI backend  ──dispatch──►  LiveKit server
  (React + Vite)             (token issuance)                     ▲
       │  ▲                                                        │
-      │  └── transcripts (lk.transcription text stream) ──────┐  │
+      │  ├── transcripts (lk.transcription text stream) ──────┐  │
+      │  └── agent speech (WebRTC audio, Cartesia TTS) ───────┤  │
       └──────────────── WebRTC (mic audio) ───────────────────┼──┤
                                                               │  │
                         Agent worker (livekit-agents)  ──join─┘──┘
-                        AgentSession: Deepgram STT + Silero VAD
+                        AgentSession: Deepgram STT + Silero VAD + Cartesia TTS
 ```
 
 ## Project layout
 
-| Path        | What it is                                                          |
-| ----------- | ------------------------------------------------------------------- |
-| `backend/`  | FastAPI service — LiveKit token issuance, session lifecycle          |
-| `agent/`    | LiveKit Agents worker — Deepgram STT pipeline, transcript forwarding |
-| `frontend/` | React + Vite embeddable voice widget with live transcript panel     |
-| `.env.example` | Shared environment template (copy to `.env`)                     |
+| Path        | What it is                                                                |
+| ----------- | ------------------------------------------------------------------------- |
+| `backend/`  | FastAPI service — LiveKit token issuance, session lifecycle                |
+| `agent/`    | LiveKit Agents worker — Deepgram STT + Cartesia TTS listen/speak loop      |
+| `frontend/` | React + Vite embeddable voice widget with live transcript panel           |
+| `.env.example` | Shared environment template (copy to `.env`)                           |
 
 ## Prerequisites
 
@@ -45,9 +47,11 @@ Browser Widget  ──HTTP──►  FastAPI backend  ──dispatch──►  L
   `LIVEKIT_API_SECRET`.
 - A **Deepgram** API key (`DEEPGRAM_API_KEY`) for speech-to-text —
   [deepgram.com](https://deepgram.com).
+- A **Cartesia** API key (`CARTESIA_API_KEY`) for text-to-speech —
+  [cartesia.ai](https://cartesia.ai).
 
-> OpenAI / Cartesia keys are listed in `.env.example` for later milestones (LLM
-> reasoning and TTS). They are **not** required for Milestone 2.
+> The OpenAI key is listed in `.env.example` for the reasoning layer (Milestone
+> 5). It is **not** required for Milestone 3.
 
 ## Setup
 
@@ -115,16 +119,21 @@ Interactive API docs: http://localhost:8000/docs
 ## Configuration reference
 
 All configuration lives in the repo-root `.env` (see `.env.example`). Through
-Milestone 2:
+Milestone 3:
 
-| Variable                | Purpose                                          | Required (M2) |
+| Variable                | Purpose                                          | Required (M3) |
 | ----------------------- | ------------------------------------------------ | ------------- |
 | `LIVEKIT_URL`           | LiveKit server ws/wss URL                        | yes           |
 | `LIVEKIT_API_KEY`       | LiveKit API key                                  | yes           |
 | `LIVEKIT_API_SECRET`    | LiveKit API secret                               | yes           |
 | `DEEPGRAM_API_KEY`      | Deepgram streaming STT key                       | yes           |
+| `CARTESIA_API_KEY`      | Cartesia streaming TTS key                       | yes           |
 | `STT_MODEL`             | Deepgram model (default `nova-3`)                | no            |
 | `STT_LANGUAGE`          | STT language (default `en-US`)                   | no            |
+| `TTS_MODEL`             | Cartesia model (default `sonic-3`)               | no            |
+| `TTS_VOICE`             | Cartesia voice id                                | no            |
+| `TTS_LANGUAGE`          | TTS language (default `en`)                      | no            |
+| `AGENT_GREETING`        | Spoken greeting on connect                       | no            |
 | `TOKEN_TTL_SECONDS`     | Access-token lifetime (default 600)              | no            |
 | `AGENT_NAME`            | Agent worker name for explicit dispatch          | no            |
 | `BACKEND_CORS_ORIGINS`  | Comma-separated allowed widget origins           | no            |
@@ -135,11 +144,11 @@ explicit dispatch targets the right worker.
 
 ## Roadmap
 
-Milestones 1–2 are complete. Next up (per the spec):
+Milestones 1–3 are complete. Next up (per the spec):
 
 - [x] 1. LiveKit fundamentals (token issuance, room join, two-way audio)
 - [x] 2. STT pipeline (Deepgram streaming) + live transcript in the widget
-- [ ] 3. TTS pipeline (Cartesia streaming)
+- [x] 3. TTS pipeline (Cartesia streaming) — agent greets and echoes (no LLM yet)
 - [ ] 4. VAD & turn-taking + barge-in
 - [ ] 5. Reasoning layer (LangGraph tool-calling + RAG over policy docs)
 - [ ] 6. End-to-end grounded conversation loop

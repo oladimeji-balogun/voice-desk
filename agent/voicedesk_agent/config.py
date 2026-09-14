@@ -31,3 +31,24 @@ STT_LANGUAGE = os.getenv("STT_LANGUAGE", "en-US")
 def stt_configured() -> bool:
     """True when a Deepgram API key is present."""
     return bool(DEEPGRAM_API_KEY)
+
+
+# ── TTS (Milestone 3) ──
+CARTESIA_API_KEY = os.getenv("CARTESIA_API_KEY", "")
+# Cartesia model + voice. sonic-3 is the current streaming default; the voice id
+# is Cartesia's default English voice. Override TTS_VOICE to pick a persona voice.
+TTS_MODEL = os.getenv("TTS_MODEL", "sonic-3")
+TTS_VOICE = os.getenv("TTS_VOICE", "f786b574-daa5-4673-aa0c-cbe3e8534c02")
+TTS_LANGUAGE = os.getenv("TTS_LANGUAGE", "en")
+
+# Greeting spoken when the agent joins a call (spec section 6.4 placeholder).
+GREETING = os.getenv(
+    "AGENT_GREETING",
+    f"Hi, I'm {AGENT_PERSONA_NAME} from {STORE_NAME} support. "
+    "How can I help with your order today?",
+)
+
+
+def tts_configured() -> bool:
+    """True when a Cartesia API key is present."""
+    return bool(CARTESIA_API_KEY)

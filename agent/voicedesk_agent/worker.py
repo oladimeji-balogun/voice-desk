@@ -1,17 +1,20 @@
 """VoiceDesk LiveKit agent worker.
 
-Milestone 2 — STT pipeline:
+Milestone 3 — STT + TTS pipeline:
 Registers with the LiveKit server under an explicit agent name, joins the
-dispatched room, and runs a Deepgram streaming speech-to-text pipeline via the
-LiveKit Agents `AgentSession`. Interim + final transcripts are:
-  - logged in the worker console, and
-  - forwarded to the browser widget over the `lk.transcription` text stream
-    (handled automatically by AgentSession when transcription output is enabled).
+dispatched room, and runs a full listen/speak loop via the LiveKit Agents
+`AgentSession`:
+  - Deepgram streaming STT transcribes the customer's speech.
+  - Interim + final transcripts are logged and forwarded to the widget over the
+    `lk.transcription` text stream.
+  - Cartesia streaming TTS lets the agent speak back into the room. On connect
+    the agent speaks a greeting; after each final user transcript it speaks a
+    short acknowledgement that echoes what it heard.
 
-There is no LLM or TTS yet — the agent listens and transcribes only. Those
-pipelines arrive in Milestones 3+. The `entrypoint` structure here (connect ->
-start session -> react to transcripts) is the foundation for the full
-conversation loop.
+There is no LLM yet — the spoken responses are a deterministic placeholder to
+prove the audio-out path end to end. Real generated responses arrive with the
+reasoning layer in Milestone 5, and barge-in/turn-taking is refined in
+Milestone 4.
 
 Run:
     uv run python -m voicedesk_agent.worker start
@@ -31,7 +34,7 @@ from livekit.agents import (
     cli,
 )
 from livekit.agents.voice.events import UserInputTranscribedEvent
-from livekit.plugins import deepgram, silero
+from livekit.plugins import cartesia, deepgram, silero
 
 from . import config
 
@@ -62,32 +65,64 @@ def _build_stt() -> deepgram.STT:
     )
 
 
+def _build_tts() -> cartesia.TTS:
+    """Construct the Cartesia streaming TTS with the persona voice."""
+    return cartesia.TTS(
+        model=config.TTS_MODEL,
+        voice=config.TTS_VOICE,
+        language=config.TTS_LANGUAGE,
+        api_key=config.CARTESIA_API_KEY,
+    )
+
+
+def _placeholder_reply(user_text: str) -> str:
+    """A deterministic stand-in for the LLM (Milestone 5).
+
+    Keeps the response short and speech-friendly, and echoes what was heard so
+    the round trip is obviously working during development.
+    """
+    cleaned = user_text.strip()
+    if not cleaned:
+        return "Sorry, I didn't catch that. Could you say it again?"
+    return f"You said: {cleaned}. I can't fully help with that yet, but I'm listening."
+
+
 async def entrypoint(ctx: JobContext) -> None:
-    """Job entrypoint: connect, then run an STT-only AgentSession."""
+    """Job entrypoint: connect, run the STT + TTS AgentSession, greet, and echo."""
     logger.info("Agent job starting for room: %s", ctx.room.name)
 
     if not config.stt_configured():
-        # Fail loud and clear rather than silently producing no transcripts.
         logger.error(
             "DEEPGRAM_API_KEY is not set. The STT pipeline cannot run. "
             "Set it in the repo-root .env and restart the worker."
         )
-        # Still connect so the room isn't left hanging; the widget will simply
-        # receive no transcripts.
         await ctx.connect()
         return
 
+    has_tts = config.tts_configured()
+    if not has_tts:
+        logger.warning(
+            "CARTESIA_API_KEY is not set. The agent will transcribe but cannot speak. "
+            "Set it in the repo-root .env for full TTS support."
+        )
+
     session: AgentSession = AgentSession(
         stt=_build_stt(),
+        tts=_build_tts() if has_tts else None,
         vad=silero.VAD.load(),
+        # Disable barge-in for M3 so the placeholder echo plays fully.
+        # Milestone 4 re-enables this with proper turn-taking.
+        allow_interruptions=False,
     )
 
     @session.on("user_input_transcribed")
     def _on_transcript(ev: UserInputTranscribedEvent) -> None:
-        # Interim transcripts arrive rapidly as the user speaks; finals are the
-        # settled result for a turn. We log both, at different levels.
         if ev.is_final:
             logger.info("FINAL   [%s]: %s", ev.speaker_id or "user", ev.transcript)
+            if has_tts:
+                reply = _placeholder_reply(ev.transcript)
+                logger.info("REPLY: %s", reply)
+                session.say(reply)
         else:
             logger.debug("interim [%s]: %s", ev.speaker_id or "user", ev.transcript)
 
@@ -95,26 +130,31 @@ async def entrypoint(ctx: JobContext) -> None:
 
     await ctx.connect()
     logger.info(
-        "Connected to room %s as %s; starting STT session",
+        "Connected to room %s as %s; starting session (STT%s)",
         ctx.room.name,
         ctx.room.local_participant.identity,
+        " + TTS" if has_tts else " only",
     )
 
     await session.start(
         agent,
         room=ctx.room,
-        # Subscribe to the customer's microphone audio.
         room_input_options=RoomInputOptions(audio_enabled=True),
-        # Forward transcripts to the client over the lk.transcription text stream.
         room_output_options=RoomOutputOptions(
             transcription_enabled=True,
-            # No TTS yet, so nothing to sync speech to; deliver transcripts
-            # as soon as they're available for a responsive live caption.
-            sync_transcription=False,
-            audio_enabled=False,
+            # When TTS is active, sync transcripts to speech timing so the
+            # widget transcript matches the audible playback cadence.
+            sync_transcription=has_tts,
+            audio_enabled=has_tts,
         ),
     )
-    logger.info("STT session started for room %s", ctx.room.name)
+    logger.info("Session started for room %s", ctx.room.name)
+
+    # Speak the greeting after the session is live so the customer hears it
+    # the moment they join. Without TTS this is a no-op.
+    if has_tts:
+        logger.info("Speaking greeting: %s", config.GREETING)
+        await session.say(config.GREETING)
 
 
 def main() -> None:
